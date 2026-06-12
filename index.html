@@ -1,0 +1,591 @@
+```react
+import React, { useState, useEffect, useMemo } from 'react';
+import { 
+  Users, QrCode, ClipboardList, ShieldAlert, LogOut, 
+  CheckCircle, XCircle, Clock, Camera, AlertTriangle, User,
+  LayoutDashboard, Play, FileText, Smartphone
+} from 'lucide-react';
+
+// --- Mock Database & Constants ---
+const USERS = [
+  { id: 'u1', name: 'System Admin', role: 'ADMIN', email: 'admin@ams.edu' },
+  { id: 'u2', name: 'Dr. Alan Smith', role: 'FACULTY', email: 'alan.s@ams.edu' },
+  { id: 'u3', name: 'Prof. Sarah Jane', role: 'FACULTY', email: 'sarah.j@ams.edu' },
+  { id: 'u4', name: 'Alice Johnson', role: 'STUDENT', email: 'alice.j@student.ams.edu' },
+  { id: 'u5', name: 'Bob Williams', role: 'STUDENT', email: 'bob.w@student.ams.edu' },
+];
+
+const SUBJECTS = [
+  { id: 'sub1', code: 'CS101', name: 'Intro to Computer Science' },
+  { id: 'sub2', code: 'MATH201', name: 'Advanced Calculus' },
+];
+
+// --- Main App Component ---
+export default function App() {
+  const [currentUser, setCurrentUser] = useState(null);
+  const [sessions, setSessions] = useState([]);
+  const [attendanceRecords, setAttendanceRecords] = useState([]);
+  const [toast, setToast] = useState(null);
+
+  const showToast = (message, type = 'info') => {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), 3000);
+  };
+
+  const handleLogin = (userId) => {
+    const user = USERS.find(u => u.id === userId);
+    setCurrentUser(user);
+    showToast(`Welcome back, ${user.name}`, 'success');
+  };
+
+  const handleLogout = () => {
+    setCurrentUser(null);
+  };
+
+  // State Management Actions
+  const createSession = (facultyId, subjectId, room) => {
+    const newSession = {
+      id: `sess_${Date.now()}`,
+      facultyId,
+      subjectId,
+      room,
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 5 * 60 * 1000, // 5 minute TTL
+      status: 'ACTIVE',
+      qrToken: `QR_HMAC_${Math.random().toString(36).substring(2, 15)}`
+    };
+    setSessions(prev => [newSession, ...prev]);
+    showToast('Attendance session started. QR code generated.', 'success');
+    return newSession;
+  };
+
+  const closeSession = (sessionId) => {
+    setSessions(prev => prev.map(s => 
+      s.id === sessionId ? { ...s, status: 'CLOSED', expiresAt: Date.now() } : s
+    ));
+    showToast('Session closed manually.', 'info');
+  };
+
+  const markAttendance = (student, qrTokenScanned) => {
+    // Validate session
+    const activeSession = sessions.find(s => s.qrToken === qrTokenScanned);
+    
+    if (!activeSession) {
+      showToast('Invalid QR Code or Session Not Found.', 'error');
+      return;
+    }
+    
+    if (Date.now() > activeSession.expiresAt || activeSession.status !== 'ACTIVE') {
+      showToast('QR Code has expired. Session closed.', 'error');
+      return;
+    }
+
+    // Check if already marked
+    const alreadyMarked = attendanceRecords.find(
+      a => a.sessionId === activeSession.id && a.studentId === student.id
+    );
+
+    if (alreadyMarked) {
+      showToast('Attendance already marked for this session.', 'error');
+      return;
+    }
+
+    const newRecord = {
+      id: `att_${Date.now()}`,
+      sessionId: activeSession.id,
+      studentId: student.id,
+      studentName: student.name,
+      timestamp: Date.now(),
+      status: 'PRESENT',
+      deviceFingerprint: navigator.userAgent.substring(0, 50)
+    };
+
+    setAttendanceRecords(prev => [newRecord, ...prev]);
+    showToast('Attendance marked successfully!', 'success');
+  };
+
+  if (!currentUser) {
+    return <LoginScreen onLogin={handleLogin} />;
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row text-slate-800">
+      <Sidebar user={currentUser} onLogout={handleLogout} />
+      
+      <main className="flex-1 p-4 md:p-8 overflow-y-auto h-screen relative">
+        <header className="mb-8 flex justify-between items-center">
+          <div>
+            <h1 className="text-2xl font-bold text-slate-900">Dashboard</h1>
+            <p className="text-sm text-slate-500">QR-Based Attendance Management System</p>
+          </div>
+          <div className="hidden md:flex items-center space-x-3 bg-white px-4 py-2 rounded-full shadow-sm border border-slate-100">
+            <User className="w-5 h-5 text-indigo-600" />
+            <span className="font-medium">{currentUser.name}</span>
+            <span className="text-xs bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full uppercase tracking-wider">
+              {currentUser.role}
+            </span>
+          </div>
+        </header>
+
+        {currentUser.role === 'ADMIN' && (
+          <AdminDashboard sessions={sessions} attendance={attendanceRecords} />
+        )}
+        {currentUser.role === 'FACULTY' && (
+          <FacultyDashboard 
+            user={currentUser} 
+            sessions={sessions} 
+            attendance={attendanceRecords} 
+            onCreateSession={createSession}
+            onCloseSession={closeSession}
+          />
+        )}
+        {currentUser.role === 'STUDENT' && (
+          <StudentDashboard 
+            user={currentUser} 
+            sessions={sessions}
+            attendance={attendanceRecords}
+            onScan={markAttendance}
+          />
+        )}
+
+        {/* Global Toast */}
+        {toast && (
+          <div className={`fixed bottom-4 right-4 px-6 py-3 rounded-lg shadow-xl text-white flex items-center space-x-2 transition-all z-50 animate-bounce ${
+            toast.type === 'success' ? 'bg-emerald-600' : 
+            toast.type === 'error' ? 'bg-red-600' : 'bg-slate-800'
+          }`}>
+            {toast.type === 'success' ? <CheckCircle className="w-5 h-5" /> : 
+             toast.type === 'error' ? <XCircle className="w-5 h-5" /> : <AlertTriangle className="w-5 h-5"/>}
+            <span>{toast.message}</span>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
+
+// --- Layout Components ---
+function Sidebar({ user, onLogout }) {
+  return (
+    <aside className="w-full md:w-64 bg-slate-900 text-slate-300 md:h-screen flex flex-col flex-shrink-0">
+      <div className="p-4 md:p-6 border-b border-slate-800 flex items-center space-x-3">
+        <QrCode className="w-8 h-8 text-indigo-400" />
+        <span className="text-xl font-bold text-white tracking-tight">AMS<span className="text-indigo-400">QR</span></span>
+      </div>
+      
+      <nav className="flex-1 p-4 space-y-2">
+        <a href="#" className="flex items-center space-x-3 px-4 py-3 bg-indigo-600/10 text-indigo-400 rounded-lg font-medium">
+          <LayoutDashboard className="w-5 h-5" />
+          <span>Dashboard</span>
+        </a>
+        <a href="#" className="flex items-center space-x-3 px-4 py-3 hover:bg-slate-800 rounded-lg transition-colors">
+          <FileText className="w-5 h-5" />
+          <span>Reports</span>
+        </a>
+      </nav>
+
+      <div className="p-4 border-t border-slate-800">
+        <button 
+          onClick={onLogout}
+          className="w-full flex items-center justify-center space-x-2 px-4 py-2 bg-slate-800 hover:bg-red-500/10 hover:text-red-400 rounded-lg transition-colors"
+        >
+          <LogOut className="w-4 h-4" />
+          <span>Sign Out</span>
+        </button>
+      </div>
+    </aside>
+  );
+}
+
+// --- Authentication Screen ---
+function LoginScreen({ onLogin }) {
+  return (
+    <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
+      <div className="bg-white max-w-md w-full rounded-2xl shadow-xl overflow-hidden border border-slate-200">
+        <div className="bg-indigo-600 p-8 text-center text-white">
+          <QrCode className="w-16 h-16 mx-auto mb-4 text-indigo-200" />
+          <h1 className="text-2xl font-bold mb-1">AMS QR System</h1>
+          <p className="text-indigo-200 text-sm">Secure Real-Time Attendance</p>
+        </div>
+        
+        <div className="p-8">
+          <h2 className="text-lg font-semibold text-slate-700 mb-4 text-center">Select Demo Identity</h2>
+          <div className="space-y-3">
+            {USERS.map(user => (
+              <button
+                key={user.id}
+                onClick={() => onLogin(user.id)}
+                className="w-full flex items-center justify-between p-3 border border-slate-200 rounded-xl hover:border-indigo-600 hover:bg-indigo-50 transition-all text-left group"
+              >
+                <div>
+                  <div className="font-medium text-slate-800 group-hover:text-indigo-700">{user.name}</div>
+                  <div className="text-xs text-slate-500">{user.email}</div>
+                </div>
+                <span className={`text-xs px-2 py-1 rounded-md font-medium ${
+                  user.role === 'ADMIN' ? 'bg-red-100 text-red-700' :
+                  user.role === 'FACULTY' ? 'bg-amber-100 text-amber-700' : 'bg-blue-100 text-blue-700'
+                }`}>
+                  {user.role}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// --- Role: FACULTY ---
+function FacultyDashboard({ user, sessions, attendance, onCreateSession, onCloseSession }) {
+  const [subject, setSubject] = useState(SUBJECTS[0].id);
+  const [room, setRoom] = useState('Room 101');
+  const [now, setNow] = useState(Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const activeSession = sessions.find(s => s.facultyId === user.id && s.status === 'ACTIVE' && s.expiresAt > now);
+  const mySessions = sessions.filter(s => s.facultyId === user.id);
+  
+  const handleCreate = (e) => {
+    e.preventDefault();
+    onCreateSession(user.id, subject, room);
+  };
+
+  const getRemainingTime = (expiresAt) => {
+    const diff = Math.floor((expiresAt - now) / 1000);
+    if (diff <= 0) return 'Expired';
+    const m = Math.floor(diff / 60).toString().padStart(2, '0');
+    const s = (diff % 60).toString().padStart(2, '0');
+    return `${m}:${s}`;
+  };
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      {/* Session Management Area */}
+      <div className="lg:col-span-2 space-y-6">
+        {!activeSession ? (
+          <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
+            <h2 className="text-lg font-bold mb-4 flex items-center text-slate-800">
+              <Play className="w-5 h-5 mr-2 text-indigo-600" /> Start New Session
+            </h2>
+            <form onSubmit={handleCreate} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Subject / Class</label>
+                <select 
+                  value={subject} 
+                  onChange={(e) => setSubject(e.target.value)}
+                  className="w-full border-slate-300 rounded-lg shadow-sm p-3 border focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                >
+                  {SUBJECTS.map(s => <option key={s.id} value={s.id}>{s.code} - {s.name}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Room No.</label>
+                <input 
+                  type="text" 
+                  value={room} 
+                  onChange={(e) => setRoom(e.target.value)}
+                  className="w-full border-slate-300 rounded-lg shadow-sm p-3 border focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
+                  required
+                />
+              </div>
+              <button type="submit" className="w-full bg-indigo-600 text-white p-3 rounded-lg font-medium hover:bg-indigo-700 transition-colors shadow-md">
+                Generate Secure QR Code
+              </button>
+            </form>
+          </div>
+        ) : (
+          <div className="bg-white rounded-2xl p-6 shadow-xl border-2 border-indigo-500 relative overflow-hidden">
+            <div className="absolute top-0 right-0 bg-red-500 text-white px-4 py-1 rounded-bl-xl font-bold tracking-widest animate-pulse">
+              LIVE
+            </div>
+            <div className="flex flex-col md:flex-row gap-8 items-center justify-center p-4">
+              <div className="text-center space-y-4">
+                <div className="bg-white p-4 rounded-2xl border-4 border-slate-100 shadow-sm inline-block">
+                  {/* Using QR Server API to generate real visual QR for prototype realism */}
+                  <img 
+                    src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${activeSession.qrToken}`} 
+                    alt="Session QR" 
+                    className="w-48 h-48 md:w-64 md:h-64"
+                  />
+                </div>
+                <div className="bg-slate-100 px-4 py-2 rounded-full font-mono text-sm text-slate-600 inline-flex items-center">
+                  <ShieldAlert className="w-4 h-4 mr-2 text-indigo-500" />
+                  TTL Authenticated
+                </div>
+              </div>
+              
+              <div className="flex-1 text-center md:text-left space-y-4">
+                <h2 className="text-2xl font-bold text-slate-800">
+                  {SUBJECTS.find(s => s.id === activeSession.subjectId)?.name}
+                </h2>
+                <div className="space-y-2 text-slate-600">
+                  <p className="flex items-center justify-center md:justify-start">
+                    <span className="font-medium mr-2">Location:</span> {activeSession.room}
+                  </p>
+                  <p className="flex items-center justify-center md:justify-start">
+                    <Clock className="w-5 h-5 mr-2 text-amber-500" /> 
+                    <span className="font-medium mr-2">Time Left:</span> 
+                    <span className="text-2xl font-bold text-amber-600 tabular-nums">
+                      {getRemainingTime(activeSession.expiresAt)}
+                    </span>
+                  </p>
+                </div>
+                
+                <button 
+                  onClick={() => onCloseSession(activeSession.id)}
+                  className="mt-6 bg-slate-100 text-slate-700 px-6 py-2 rounded-lg font-medium hover:bg-red-50 hover:text-red-600 border border-slate-200 transition-colors w-full md:w-auto"
+                >
+                  End Session Early
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* History Table */}
+        <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200 overflow-x-auto">
+          <h3 className="font-bold text-slate-800 mb-4">Past Sessions</h3>
+          <table className="w-full text-left text-sm">
+            <thead className="bg-slate-50 text-slate-500 uppercase">
+              <tr>
+                <th className="px-4 py-3 rounded-tl-lg">Date</th>
+                <th className="px-4 py-3">Subject</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3 rounded-tr-lg">Scans</th>
+              </tr>
+            </thead>
+            <tbody>
+              {mySessions.map(s => {
+                const isLive = s.status === 'ACTIVE' && s.expiresAt > now;
+                const scans = attendance.filter(a => a.sessionId === s.id).length;
+                return (
+                  <tr key={s.id} className="border-b border-slate-100 last:border-0">
+                    <td className="px-4 py-3 text-slate-700">{new Date(s.createdAt).toLocaleDateString()}</td>
+                    <td className="px-4 py-3 font-medium text-slate-900">{SUBJECTS.find(sub => sub.id === s.subjectId)?.code}</td>
+                    <td className="px-4 py-3">
+                      {isLive ? (
+                        <span className="bg-emerald-100 text-emerald-700 px-2 py-1 rounded text-xs font-bold">LIVE</span>
+                      ) : (
+                        <span className="bg-slate-100 text-slate-500 px-2 py-1 rounded text-xs font-medium">CLOSED</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-slate-700 font-medium">{scans} Present</td>
+                  </tr>
+                );
+              })}
+              {mySessions.length === 0 && (
+                <tr><td colSpan="4" className="text-center py-6 text-slate-400">No sessions created yet</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Real-time Attendance Pane */}
+      <div className="bg-slate-900 rounded-2xl shadow-xl flex flex-col h-[600px] border border-slate-800">
+        <div className="p-4 border-b border-slate-800 flex justify-between items-center">
+          <h3 className="font-bold text-white flex items-center">
+            <Users className="w-5 h-5 mr-2 text-indigo-400" /> Live Roll Call
+          </h3>
+          {activeSession && <span className="flex h-3 w-3 relative">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+            <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
+          </span>}
+        </div>
+        <div className="p-4 flex-1 overflow-y-auto space-y-3">
+          {activeSession ? (
+            attendance.filter(a => a.sessionId === activeSession.id).length > 0 ? (
+              attendance.filter(a => a.sessionId === activeSession.id).map(record => (
+                <div key={record.id} className="bg-slate-800 rounded-xl p-3 flex justify-between items-center border border-slate-700 animate-fade-in-down">
+                  <div className="flex items-center space-x-3">
+                    <div className="w-8 h-8 rounded-full bg-indigo-500 flex items-center justify-center text-white font-bold text-sm">
+                      {record.studentName.charAt(0)}
+                    </div>
+                    <div>
+                      <p className="text-sm font-medium text-white">{record.studentName}</p>
+                      <p className="text-xs text-slate-400">{new Date(record.timestamp).toLocaleTimeString()}</p>
+                    </div>
+                  </div>
+                  <CheckCircle className="w-5 h-5 text-emerald-400" />
+                </div>
+              ))
+            ) : (
+              <div className="h-full flex flex-col items-center justify-center text-slate-500">
+                <Camera className="w-8 h-8 mb-2 opacity-50" />
+                <p className="text-sm">Waiting for scans...</p>
+              </div>
+            )
+          ) : (
+            <div className="h-full flex flex-col items-center justify-center text-slate-500 text-center px-4">
+              <p className="text-sm">Start a session to see real-time attendance.</p>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// --- Role: STUDENT ---
+function StudentDashboard({ user, sessions, attendance, onScan }) {
+  const [isScanning, setIsScanning] = useState(false);
+
+  // In a real app, this would use a webcam library (like html5-qrcode).
+  // For the prototype, we simulate a scan matching the currently ACTIVE session.
+  const handleSimulateScan = () => {
+    setIsScanning(true);
+    setTimeout(() => {
+      setIsScanning(false);
+      // Find the active session automatically for simulation purposes
+      const activeSession = sessions.find(s => s.status === 'ACTIVE' && s.expiresAt > Date.now());
+      if (activeSession) {
+        onScan(user, activeSession.qrToken);
+      } else {
+        onScan(user, 'INVALID_TOKEN'); // Forces an error toast
+      }
+    }, 1500);
+  };
+
+  const myRecords = attendance.filter(a => a.studentId === user.id);
+
+  return (
+    <div className="max-w-md mx-auto space-y-6">
+      <div className="bg-white rounded-3xl p-6 shadow-xl border border-slate-100 text-center">
+        <div className="w-20 h-20 bg-indigo-100 rounded-full flex items-center justify-center mx-auto mb-4 text-indigo-600">
+          <Smartphone className="w-10 h-10" />
+        </div>
+        <h2 className="text-xl font-bold text-slate-800 mb-2">Scan Attendance</h2>
+        <p className="text-slate-500 text-sm mb-8">
+          Point your camera at the faculty's screen to mark your attendance cryptographically.
+        </p>
+
+        <button 
+          onClick={handleSimulateScan}
+          disabled={isScanning}
+          className={`w-full py-4 rounded-xl font-bold text-white shadow-lg transition-all flex items-center justify-center space-x-2 ${
+            isScanning ? 'bg-slate-400 cursor-not-allowed' : 'bg-indigo-600 hover:bg-indigo-700 hover:-translate-y-1'
+          }`}
+        >
+          {isScanning ? (
+            <span className="flex items-center">
+              <svg className="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+              </svg>
+              Scanning...
+            </span>
+          ) : (
+            <>
+              <Camera className="w-6 h-6" />
+              <span>Tap to Scan QR Code</span>
+            </>
+          )}
+        </button>
+      </div>
+
+      <div className="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
+        <h3 className="font-bold text-slate-800 mb-4 flex items-center">
+          <ClipboardList className="w-5 h-5 mr-2 text-indigo-500" /> Recent Scans
+        </h3>
+        <div className="space-y-3">
+          {myRecords.length > 0 ? myRecords.map(record => {
+            const session = sessions.find(s => s.id === record.sessionId);
+            return (
+              <div key={record.id} className="flex justify-between items-center p-3 bg-slate-50 rounded-lg border border-slate-100">
+                <div>
+                  <p className="font-medium text-slate-800 text-sm">{SUBJECTS.find(sub => sub.id === session?.subjectId)?.name || 'Unknown Session'}</p>
+                  <p className="text-xs text-slate-500">{new Date(record.timestamp).toLocaleString()}</p>
+                </div>
+                <span className="bg-emerald-100 text-emerald-700 text-xs px-2 py-1 rounded font-bold">PRESENT</span>
+              </div>
+            );
+          }) : (
+            <p className="text-center text-sm text-slate-400 py-4">No attendance records yet.</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// --- Role: ADMIN ---
+function AdminDashboard({ sessions, attendance }) {
+  return (
+    <div className="space-y-6">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+          <div className="text-slate-500 text-sm font-medium mb-1">Total Sessions Hosted</div>
+          <div className="text-3xl font-bold text-slate-800">{sessions.length}</div>
+        </div>
+        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+          <div className="text-slate-500 text-sm font-medium mb-1">Total Valid Scans</div>
+          <div className="text-3xl font-bold text-indigo-600">{attendance.length}</div>
+        </div>
+        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+          <div className="text-slate-500 text-sm font-medium mb-1">System Health</div>
+          <div className="text-3xl font-bold text-emerald-500 flex items-center">
+            Online <CheckCircle className="w-6 h-6 ml-2" />
+          </div>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <div className="p-4 border-b border-slate-200 bg-slate-50 flex justify-between items-center">
+          <h3 className="font-bold text-slate-800">System Audit Log (Immutable)</h3>
+          <span className="text-xs bg-amber-100 text-amber-800 px-2 py-1 rounded border border-amber-200">Admin View</span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-slate-50 text-slate-500 uppercase border-b border-slate-200">
+              <tr>
+                <th className="px-6 py-3">Timestamp</th>
+                <th className="px-6 py-3">Event Type</th>
+                <th className="px-6 py-3">Actor / Entity</th>
+                <th className="px-6 py-3">Details</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {/* Synthesize an audit log combining sessions and attendance for demo */}
+              {[...sessions, ...attendance]
+                .sort((a, b) => b.createdAt || b.timestamp - a.createdAt || a.timestamp)
+                .map(event => {
+                  const isSession = !!event.facultyId;
+                  const date = new Date(isSession ? event.createdAt : event.timestamp).toLocaleString();
+                  return (
+                    <tr key={event.id} className="hover:bg-slate-50 transition-colors">
+                      <td className="px-6 py-3 text-slate-500 tabular-nums">{date}</td>
+                      <td className="px-6 py-3 font-medium">
+                        {isSession ? (
+                          <span className="text-indigo-600">SESSION_CREATED</span>
+                        ) : (
+                          <span className="text-emerald-600">ATTENDANCE_MARKED</span>
+                        )}
+                      </td>
+                      <td className="px-6 py-3 text-slate-700">
+                        {isSession ? `Faculty ID: ${event.facultyId}` : `Student ID: ${event.studentId}`}
+                      </td>
+                      <td className="px-6 py-3 text-slate-500 font-mono text-xs truncate max-w-[200px]">
+                        {isSession ? `QR Token: ${event.qrToken.substring(0,10)}...` : `FP: ${event.deviceFingerprint}`}
+                      </td>
+                    </tr>
+                  );
+                })}
+              {sessions.length === 0 && attendance.length === 0 && (
+                <tr>
+                  <td colSpan="4" className="px-6 py-8 text-center text-slate-500">Log is currently empty</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+```
